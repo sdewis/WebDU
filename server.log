@@ -1,0 +1,9 @@
+INFO:     Started server process [178034]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+ERROR:    [Errno 98] error while attempting to bind on address ('127.0.0.1Starting server at http://127.0.0.1:8776
+INFO:     127.0.0.1:44822 - "HEAD / HTTP/1.1" 405 Method Not Allowed
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [177744]

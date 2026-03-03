@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Disk Usage Report - {{ path }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8f9fa; font-family: system-ui, -apple-system, sans-serif; }
+        .card { border-radius: 12px; border: none; box-shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 1.5rem; }
+        .stat-value { font-size: 1.5rem; font-weight: 700; color: #0d6efd; }
+        .progress { height: 16px; border-radius: 8px; margin-bottom: 1rem; }
+        .filter-badge { cursor: pointer; margin-right: 5px; background: #e9ecef; padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; display: inline-flex; align-items: center; }
+        .filter-badge:hover { background: #dee2e6; }
+        .table-sm { font-size: 0.875rem; }
+        .chart-container { height: 300px; position: relative; }
+        .group-btn { cursor: pointer; font-size: 0.75rem; margin-bottom: 4px; display: inline-block; padding: 2px 8px; border-radius: 4px; background: #eee; border: 1px solid #ccc; transition: 0.2s; }
+        .group-btn:hover { background: #ddd; }
+        .group-btn.active { background: #0d6efd; color: white; border-color: #0d6efd; }
+        .ext-list { max-height: 120px; overflow-y: auto; font-size: 0.75rem; border: 1px solid #ddd; padding: 5px; background: #fdfdfd; border-radius: 4px; }
+        .action-bar { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #333; color: white; padding: 10px 20px; border-radius: 50px; display: none; z-index: 1000; box-shadow: 0 5px 15px rgba(0,0,0,0.3); align-items: center; gap: 15px; }
+        th.sortable { cursor: pointer; }
+        th.sortable:hover { background: #eee; }
+        .x-small { font-size: 0.7rem; }
+    </style>
+</head>
+<body class="p-4">
+    <div id="selection-bar" class="action-bar">
+        <span id="selection-count">0 files selected</span>
+        <button class="btn btn-warning btn-sm rounded-pill" onclick="performAction('trash')">Move to Trash</button>
+        <button class="btn btn-danger btn-sm rounded-pill" onclick="performAction('delete')">Delete Permanently</button>
+        <button class="btn btn-outline-light btn-sm rounded-pill" onclick="clearSelection()">Cancel</button>
+    </div>
+
+    <div class="container-fluid">
+        <header class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1 class="h3 mb-1">Disk Usage Analysis</h1>
+                <p class="text-muted small">Path: <code>{{ path }}</code></p>
+            </div>
+            <div class="d-flex gap-2">
+                <button onclick="resetAllFilters()" class="btn btn-outline-secondary btn-sm">Reset Filters</button>
+                <a href="/?path={{ path }}" class="btn btn-outline-primary btn-sm">Back to Home</a>
+            </div>
+        </header>
+
+        <div id="filter-badges" class="mb-3"></div>
+
+        <div class="row">
+            <div class="col-lg-3">
+                <div class="card p-4">
+                    <h5 class="card-title h6 mb-3">Instant Filters</h5>
+                    <div class="mb-3">
+                        <label class="form-label small">Extensions / Groups</label>
+                        <input type="text" id="extInput" class="form-control form-control-sm mb-2" placeholder="jpg, mp4, Videos..." oninput="updateFileList()">
+                        <div class="mb-2">
+                            <span class="text-muted x-small d-block mb-1">Quick Groups:</span>
+                            {% for group in stats.all_extensions %} {# Wait, using ext_groups from data #}
+                            {% endfor %}
+                            <div id="quick-groups"></div>
+                        </div>
+                        <div>
+                            <span class="text-muted x-small d-block mb-1">Found in Scan:</span>
+                            <div class="ext-list" id="found-extensions"></div>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small">Size Range</label>
+                        <select id="sizeRangeSelect" class="form-select form-select-sm" onchange="updateFileList()">
+                            <option value="">Any Size</option>
+                            <option value="< 1MB">&lt; 1MB</option>
+                            <option value="1MB - 100MB">1MB - 100MB</option>
+                            <option value="100MB - 1GB">100MB - 1GB</option>
+                            <option value="> 1GB">&gt; 1GB</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small">Last Modified</label>
+                        <select id="modSelect" class="form-select form-select-sm" onchange="updateFileList()">
+                            <option value="">Any Time</option>
+                            <option value="1">Within 24 Hours</option>
+                            <option value="7">Last 7 Days</option>
+                            <option value="30">Last 30 Days</option>
+                            <option value="365">Last Year</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="card p-4 bg-light">
+                    <h5 class="card-title h6">System Usage</h5>
+                    <div class="progress"><div class="progress-bar" style="width: {{ stats.used_pct }}">{{ stats.used_pct }}</div></div>
+                    <div class="small">
+                        <div class="d-flex justify-content-between mb-1"><span>Used:</span> <strong>{{ stats.used }}</strong></div>
+                        <div class="d-flex justify-content-between mb-1"><span>Free:</span> <strong>{{ stats.free }}</strong></div>
+                        <div class="d-flex justify-content-between"><span>Total:</span> <strong>{{ stats.total }}</strong></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-9">
+                <div class="row">
+                    <div class="col-md-6"><div class="card p-4"><h6 class="card-title">Size Distribution (Click to filter)</h6><div class="chart-container"><canvas id="sizeChart"></canvas></div></div></div>
+                    <div class="col-md-6"><div class="card p-4"><h6 class="card-title">Top 30 Extensions</h6><div class="chart-container"><canvas id="typeChart"></canvas></div></div></div>
+                </div>
+
+                <div class="card p-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <h5 class="card-title h6 mb-0">Files</h5>
+                        <span id="file-count-badge" class="badge bg-info text-dark">0 items</span>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle" id="fileTable">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 40px;"><input type="checkbox" id="selectAll" class="form-check-input"></th>
+                                    <th class="sortable" onclick="setSort(1)">File Name</th>
+                                    <th class="sortable" onclick="setSort(2, true)">Size</th>
+                                    <th class="sortable" onclick="setSort(3, false, true)">Modified</th>
+                                    <th class="sortable" onclick="setSort(4)">Path</th>
+                                </tr>
+                            </thead>
+                            <tbody id="fileBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const allFiles = {{ stats.all_files | tojson | safe }};
+        const extGroups = {{ ext_groups_json | safe }};
+        const allExtensions = {{ stats.all_extensions | tojson | safe }};
+        let currentSort = { col: 2, reverse: true, isSize: true, isDate: false };
+
+        // Render Extension UI
+        const quickGroupsDiv = document.getElementById('quick-groups');
+        Object.keys(extGroups).forEach(group => {
+            const btn = document.createElement('div');
+            btn.className = 'group-btn';
+            btn.innerText = group;
+            btn.onclick = () => toggleExtension(group);
+            quickGroupsDiv.appendChild(btn);
+        });
+
+        const foundExtsDiv = document.getElementById('found-extensions');
+        allExtensions.forEach(ext => {
+            const span = document.createElement('span');
+            span.className = 'group-btn';
+            span.innerText = ext;
+            span.onclick = () => toggleExtension(ext);
+            foundExtsDiv.appendChild(span);
+        });
+
+        function toggleExtension(val) {
+            const input = document.getElementById('extInput');
+            let parts = input.value.split(',').map(s => s.trim()).filter(s => s !== "");
+            const index = parts.indexOf(val);
+            if (index > -1) parts.splice(index, 1);
+            else parts.push(val);
+            input.value = parts.join(', ');
+            updateFileList();
+        }
+
+        function resetAllFilters() {
+            document.getElementById('extInput').value = '';
+            document.getElementById('sizeRangeSelect').value = '';
+            document.getElementById('modSelect').value = '';
+            updateFileList();
+        }
+
+        function updateFileList() {
+            const extInput = document.getElementById('extInput').value.toLowerCase();
+            const sizeRange = document.getElementById('sizeRangeSelect').value;
+            const modVal = document.getElementById('modSelect').value;
+            
+            // Process filter extensions
+            const targetExts = new Set();
+            if (extInput) {
+                extInput.split(',').map(s => s.trim()).forEach(p => {
+                    let foundGroup = false;
+                    for (let g in extGroups) {
+                        if (p === g.toLowerCase()) {
+                            extGroups[g].forEach(e => targetExts.add(e.toLowerCase()));
+                            foundGroup = true;
+                            break;
+                        }
+                    }
+                    if (!foundGroup) {
+                        if (p.startsWith('.')) targetExts.add(p);
+                        else targetExts.add('.' + p);
+                    }
+                });
+            }
+
+            // Update button highlights
+            document.querySelectorAll('.group-btn').forEach(btn => {
+                const val = btn.innerText.toLowerCase();
+                const parts = extInput.split(',').map(s => s.trim());
+                if (parts.includes(val)) btn.classList.add('active');
+                else btn.classList.remove('active');
+            });
+
+            const now = Date.now() / 1000;
+            let filtered = allFiles.filter(f => {
+                if (targetExts.size > 0 && !targetExts.has(f.ext.toLowerCase())) return false;
+                if (modVal) {
+                    const days = parseInt(modVal);
+                    if ((now - f.mtime) > (days * 86400)) return false;
+                }
+                if (sizeRange) {
+                    if (sizeRange === '< 1MB' && f.size >= 1048576) return false;
+                    if (sizeRange === '1MB - 100MB' && (f.size < 1048576 || f.size >= 104857600)) return false;
+                    if (sizeRange === '100MB - 1GB' && (f.size < 104857600 || f.size >= 1073741824)) return false;
+                    if (sizeRange === '> 1GB' && f.size < 1073741824) return false;
+                }
+                return true;
+            });
+
+            // Apply Sort
+            filtered.sort((a, b) => {
+                let valA, valY;
+                if (currentSort.col === 1) { valA = a.name.toLowerCase(); valY = b.name.toLowerCase(); }
+                else if (currentSort.col === 2) { valA = a.size; valY = b.size; }
+                else if (currentSort.col === 3) { valA = a.mtime; valY = b.mtime; }
+                else { valA = a.path.toLowerCase(); valY = b.path.toLowerCase(); }
+                
+                if (valA < valY) return currentSort.reverse ? 1 : -1;
+                if (valA > valY) return currentSort.reverse ? -1 : 1;
+                return 0;
+            });
+
+            renderTable(filtered.slice(0, 200));
+            document.getElementById('file-count-badge').innerText = `${filtered.length} items`;
+        }
+
+        function renderTable(files) {
+            const body = document.getElementById('fileBody');
+            body.innerHTML = '';
+            files.forEach(f => {
+                const tr = document.createElement('tr');
+                const dirPath = f.path.substring(0, f.path.lastIndexOf('/')) || '/';
+                tr.innerHTML = `
+                    <td><input type="checkbox" class="file-check form-check-input" value="${f.path}" onchange="updateSelectionUI()"></td>
+                    <td class="text-truncate" style="max-width: 200px;">
+                        <a href="javascript:void(0)" onclick="openPath('${f.path}')" title="Open File"><code>${f.name}</code></a>
+                    </td>
+                    <td class="fw-bold text-nowrap">${f.size_pretty}</td>
+                    <td class="text-muted small text-nowrap">${f.mtime_pretty}</td>
+                    <td class="text-muted x-small text-truncate" style="max-width: 400px;">
+                        <a href="javascript:void(0)" onclick="openPath('${dirPath}')" class="text-muted" title="Open Folder">${f.path}</a>
+                    </td>
+                `;
+                body.appendChild(tr);
+            });
+            updateSelectionUI();
+        }
+
+        async function openPath(path) {
+            try {
+                await fetch('/open', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(path)
+                });
+            } catch (e) {
+                console.error('Failed to open path:', e);
+            }
+        }
+
+        function setSort(col, isSize = false, isDate = false) {
+            if (currentSort.col === col) currentSort.reverse = !currentSort.reverse;
+            else { currentSort.col = col; currentSort.reverse = false; currentSort.isSize = isSize; currentSort.isDate = isDate; }
+            updateFileList();
+        }
+
+        // Selection Logic
+        function updateSelectionUI() {
+            const checks = document.querySelectorAll('.file-check');
+            const selected = Array.from(checks).filter(c => c.checked).length;
+            const bar = document.getElementById('selection-bar');
+            if (selected > 0) {
+                bar.style.display = 'flex';
+                document.getElementById('selection-count').innerText = `${selected} files selected`;
+            } else { bar.style.display = 'none'; }
+        }
+
+        document.getElementById('selectAll').onclick = (e) => {
+            document.querySelectorAll('.file-check').forEach(c => c.checked = e.target.checked);
+            updateSelectionUI();
+        };
+
+        function clearSelection() {
+            document.getElementById('selectAll').checked = false;
+            document.querySelectorAll('.file-check').forEach(c => c.checked = false);
+            updateSelectionUI();
+        }
+
+        async function performAction(action) {
+            const files = Array.from(document.querySelectorAll('.file-check:checked')).map(c => c.value);
+            if (!confirm(`Confirm ${action} for ${files.length} files?`)) return;
+            const resp = await fetch('/file-action', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({action, files})
+            });
+            const res = await resp.json();
+            alert(`Processed ${res.success.length} files.`);
+            location.reload();
+        }
+
+        // Charts
+        const sizeCtx = document.getElementById('sizeChart').getContext('2d');
+        const sizeLabels = ["< 1MB", "1MB - 100MB", "100MB - 1GB", "> 1GB"];
+        const sizeChart = new Chart(sizeCtx, {
+            type: 'doughnut',
+            data: {
+                labels: sizeLabels,
+                datasets: [{
+                    data: [{{ stats.size_distribution['< 1MB'] }}, {{ stats.size_distribution['1MB - 100MB'] }}, {{ stats.size_distribution['100MB - 1GB'] }}, {{ stats.size_distribution['> 1GB'] }}],
+                    backgroundColor: ['#0d6efd', '#198754', '#ffc107', '#dc3545'],
+                    borderWidth: 0
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                onClick: (evt, item) => {
+                    if (item.length > 0) {
+                        const label = sizeLabels[item[0].index];
+                        const select = document.getElementById('sizeRangeSelect');
+                        if (select.value === label) select.value = '';
+                        else select.value = label;
+                        updateFileList();
+                    }
+                },
+                plugins: { legend: { position: 'bottom' } }
+            }
+        });
+
+        const typeChart = new Chart(document.getElementById('typeChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: [{% for t in stats.file_types %}"{{ t.extension }}",{% endfor %}],
+                datasets: [{
+                    label: 'Size (Bytes)',
+                    data: [{% for t in stats.file_types %}{{ t.size }},{% endfor %}],
+                    backgroundColor: '#6c757d'
+                }]
+            },
+            options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+        });
+
+        updateFileList();
+        {% if is_active %} setTimeout(() => location.reload(), 3000); {% endif %}
+    </script>
+</body>
+</html>
